@@ -29,9 +29,10 @@ systemd timer ──▶ └────────┘     (cwd = agent folder)
 - **One runner, two triggers.** Timers post fresh top-level digests; Slack
   replies resume their thread's session (`threads.json` maps
   `thread_ts → session_id`).
-- **Memory is deliberate.** Agents write durable notes (`NOTES.md`,
-  `PROGRESS.md`) at full fidelity before finishing — transcripts are never
-  summarized.
+- **Every run gets the same five layers:** a frame (`SYSTEM.md`), the
+  agent's role (`CLAUDE.md`), a shared brain of facts about you, the agent's
+  own `MEMORY.md`, and its scoped tools. Agents rewrite `MEMORY.md` at full
+  fidelity before finishing; transcripts are never summarized.
 - **Context is a budget.** Tools and MCP servers are allowlisted per agent in
   its manifest.
 
@@ -39,14 +40,25 @@ systemd timer ──▶ └────────┘     (cwd = agent folder)
 
 ```
 agents/news/
-├── agent.json     # channel, model, allowedTools, maxTurns, schedule
-├── CLAUDE.md      # persona and standing rules
+├── agent.json     # channel, model, tools, allowedTools, schedule
+├── SYSTEM.md      # frame: how to operate unattended (from defaults/)
+├── CLAUDE.md      # role and standing rules
 ├── prompts/       # scheduled prompt(s)
 ├── .mcp.json      # MCP servers scoped to this agent (optional)
-└── NOTES.md       # durable knowledge (optional)
+└── MEMORY.md      # what it has learned, injected every run (optional)
 ```
 
-See `agents/_examples/news/` for a complete reference agent.
+See `examples/` for reference agents.
+
+## Keep your agents private
+
+Agents and the brain live under `VARIUS_HOME`, which defaults to this repo
+(both are gitignored). To version them without publishing them, keep them in
+a separate private repo and point `.env` at it:
+
+```bash
+VARIUS_HOME=/srv/fleet-private   # contains agents/ and brain/
+```
 
 ## Run it locally
 

@@ -23,7 +23,7 @@ already covers text.
 
 - Only surface something published in the last 7 days — this is a watch list,
   not an archive dig.
-- Skip anything in the "recently recommended" list in `NOTES.md`.
-- Before finishing, overwrite the list in `NOTES.md` with the ~20 most recent
+- Skip anything in the "recently recommended" list in `MEMORY.md`.
+- Before finishing, overwrite the list in `MEMORY.md` with the ~20 most recent
   items you recommended (title + date, one per line). Trim anything older
   than four weeks. Do not accumulate anything else in that file.

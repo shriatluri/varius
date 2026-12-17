@@ -1,7 +1,5 @@
 node_modules/
-agents/*
-!agents/_examples/
-!agents/_examples/**
+agents/
 brain/
 runs.jsonl
 .env
