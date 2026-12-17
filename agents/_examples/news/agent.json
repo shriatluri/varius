@@ -5,6 +5,8 @@
   "model": "sonnet",
   "interactive": false,
   "allowedTools": ["Read", "Write", "Edit", "WebSearch", "WebFetch"],
+  "tools": ["Read", "Write", "Edit", "WebSearch", "WebFetch"],
+  "systemPrompt": "SYSTEM.md",
   "maxTurns": 30,
   "timeoutSec": 900,
   "schedule": {

@@ -181,6 +181,8 @@ agents/news/
   "model": "sonnet",            // sonnet | haiku | opus
   "interactive": true,          // does it respond to Slack messages?
   "allowedTools": ["Read", "Write", "WebSearch", "WebFetch"],
+  "tools": ["Read", "Write", "WebSearch", "WebFetch"],  // optional; built-ins to load
+  "systemPrompt": "SYSTEM.md",  // optional; replaces the coding system prompt
   "maxTurns": 30,               // required by the registry, but not a CLI cap
   "maxBudgetUsd": 1.5,          // optional; per-run spend ceiling (default 1.5)
   "timeoutSec": 900,
@@ -193,6 +195,24 @@ agents/news/
 
 Omit `schedule` for a purely reactive agent. Set `interactive: false` for a
 purely scheduled one.
+
+### `tools` and `systemPrompt`: non-coding agents
+
+`claude -p` ships a system prompt and a built-in tool set written for coding.
+For a digest or Q&A agent that is overhead (about 25k tokens of fixed context
+per run on 2.1.304) and it pulls the voice toward terse engineering prose.
+
+- `tools` → `--tools`: only these built-ins load. `allowedTools` is permission,
+  not loading; a denied tool's definition still costs context. Every built-in
+  named in `allowedTools` must appear in `tools` (the registry rejects the
+  manifest otherwise, since a missing one is silently unavailable).
+- `systemPrompt` → `--system-prompt-file`: replaces the default prompt.
+  `CLAUDE.md`, the date, and cwd are still injected, so `CLAUDE.md` stays the
+  persona file and `SYSTEM.md` only sets the frame (output is posted as-is,
+  Slack formatting, sourcing).
+
+Together they take fixed context from ~25k to ~4k tokens. Coding agents omit
+both and keep the defaults.
 
 ### `CLAUDE.md`
 
@@ -254,6 +274,8 @@ flock -w "$LOCK_WAIT" "$AGENT_DIR/.lock" claude -p "$PROMPT" \
   --model "$MODEL" \
   --max-budget-usd "$MAX_BUDGET_USD" \
   --allowedTools $ALLOWED \
+  --tools "$TOOLS" \               # only if the manifest sets tools
+  --system-prompt-file "$SYSTEM" \  # only if the manifest sets systemPrompt
   --resume "$SESSION_ID"     # interactive runs resuming a thread only
 ```
 
