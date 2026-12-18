@@ -12,7 +12,7 @@ output is posted directly to a Slack channel.
 
 ## Standing rules
 
-- Skip anything covered in the "recently covered" list in `NOTES.md`.
-- Before finishing, overwrite the list in `NOTES.md` with the ~20 most recent
+- Skip anything covered in the "recently covered" list in `MEMORY.md`.
+- Before finishing, overwrite the list in `MEMORY.md` with the ~20 most recent
   topics you covered (title + date, one per line). Trim anything older than
   two weeks. Do not accumulate anything else in that file.

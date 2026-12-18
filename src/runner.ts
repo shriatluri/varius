@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
+import { BRAIN_DIR, BRAIN_INDEX, MEMORY_FILE } from './paths';
 import { postPrReview, postText } from './slack';
 import { Agent, ClaudeResult, RunRecord, Trigger } from './types';
 
@@ -56,7 +58,57 @@ function absolutizeRules(agent: Agent, rules: string[]): string[] {
   });
 }
 
-function claudeArgs(agent: Agent, prompt: string, resumeSessionId?: string): string[] {
+interface RunContext {
+  args: string[];
+  /** Extra allowedTools rules (absolute) the context needs, e.g. reading brain facts. */
+  rules: string[];
+  cleanup: () => void;
+}
+
+/**
+ * Assemble the per-run context layers (architecture.md §7): frame (the agent's
+ * systemPrompt, or Claude Code's default when unset), brain index, and the
+ * agent's own memory. Role (CLAUDE.md) is picked up by the CLI from cwd, and
+ * tools come from the manifest. Brain and memory are injected, not left to the
+ * agent to go read, so every run starts with them.
+ */
+function composeContext(agent: Agent): RunContext {
+  const m = agent.manifest;
+  const layers: string[] = [];
+  const rules: string[] = [];
+  const args: string[] = [];
+
+  if (fs.existsSync(BRAIN_INDEX)) {
+    layers.push(
+      `# Shared brain\n\nFacts about the operator, shared by every agent. One line per fact; ` +
+      `the full fact is in ${path.join(BRAIN_DIR, 'facts')}/<slug>.md. Read a fact file only ` +
+      `when its line is relevant to this run.\n\n${fs.readFileSync(BRAIN_INDEX, 'utf8').trim()}`,
+    );
+    args.push('--add-dir', BRAIN_DIR);
+    rules.push(`Read(/${path.join(BRAIN_DIR, '**')})`);
+  }
+
+  const memoryPath = path.join(agent.dir, MEMORY_FILE);
+  if (fs.existsSync(memoryPath)) {
+    layers.push(
+      `# Your memory (${MEMORY_FILE})\n\nWhat earlier runs of this agent recorded as true. ` +
+      `This is the current content of ${memoryPath}.\n\n${fs.readFileSync(memoryPath, 'utf8').trim()}`,
+    );
+  }
+
+  const frame = m.systemPrompt ? fs.readFileSync(path.join(agent.dir, m.systemPrompt), 'utf8').trim() : '';
+  if (!frame && layers.length === 0) return { args, rules, cleanup: () => {} };
+
+  // With a custom frame, one composed file replaces the default prompt. Without
+  // one (coding agents), keep Claude Code's default and append the layers.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `varius-${m.id}-`));
+  const file = path.join(tmpDir, 'system.md');
+  fs.writeFileSync(file, [frame, ...layers].filter(Boolean).join('\n\n---\n\n') + '\n');
+  args.push(frame ? '--system-prompt-file' : '--append-system-prompt-file', file);
+  return { args, rules, cleanup: () => fs.rmSync(tmpDir, { recursive: true, force: true }) };
+}
+
+function claudeArgs(agent: Agent, prompt: string, ctx: RunContext, resumeSessionId?: string): string[] {
   const m = agent.manifest;
   const args = [
     '-p', prompt,
@@ -72,13 +124,14 @@ function claudeArgs(agent: Agent, prompt: string, resumeSessionId?: string): str
     // is the real ceiling and only works with --print (which we use).
     '--max-budget-usd', String(m.maxBudgetUsd ?? DEFAULT_BUDGET_USD),
   ];
-  if (m.allowedTools.length > 0) args.push('--allowedTools', ...absolutizeRules(agent, m.allowedTools));
+  const rules = [...absolutizeRules(agent, m.allowedTools), ...ctx.rules];
+  if (rules.length > 0) args.push('--allowedTools', ...rules);
 
   // The default system prompt and full tool set are built for coding. Non-coding
   // agents swap in their own prompt and load only the tools they use, which
   // cuts the fixed per-run context roughly 6x (~25k → ~4k tokens on 2.1.304).
   if (m.tools) args.push('--tools', m.tools.join(','));
-  if (m.systemPrompt) args.push('--system-prompt-file', path.join(agent.dir, m.systemPrompt));
+  args.push(...ctx.args); // system prompt file + brain dir, from composeContext
 
   // Scope MCP per agent (§5). Without --strict-mcp-config, `claude -p` inherits
   // the operator's global MCP servers (Slack, Notion, …) — a context-budget leak
@@ -104,7 +157,8 @@ function withLock(agent: Agent, trigger: Trigger, args: string[]): { cmd: string
 }
 
 function invoke(agent: Agent, trigger: Trigger, prompt: string, resumeSessionId?: string): Promise<ClaudeResult> {
-  const { cmd, args } = withLock(agent, trigger, claudeArgs(agent, prompt, resumeSessionId));
+  const ctx = composeContext(agent);
+  const { cmd, args } = withLock(agent, trigger, claudeArgs(agent, prompt, ctx, resumeSessionId));
   return new Promise<ClaudeResult>((resolve, reject) => {
     // `detached` puts the child in its own process group so a timeout can kill
     // the *whole tree* (claude + flock + any curl/tool subprocess). execFile's
@@ -174,7 +228,7 @@ function invoke(agent: Agent, trigger: Trigger, prompt: string, resumeSessionId?
       scanLines();
       if (!settled) fail(`claude exited ${code} with no result event: ${(stderr || stdout).slice(0, 200)}`);
     });
-  });
+  }).finally(ctx.cleanup);
 }
 
 function appendRun(record: RunRecord): void {
