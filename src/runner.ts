@@ -74,6 +74,12 @@ function claudeArgs(agent: Agent, prompt: string, resumeSessionId?: string): str
   ];
   if (m.allowedTools.length > 0) args.push('--allowedTools', ...absolutizeRules(agent, m.allowedTools));
 
+  // The default system prompt and full tool set are built for coding. Non-coding
+  // agents swap in their own prompt and load only the tools they use, which
+  // cuts the fixed per-run context roughly 6x (~25k → ~4k tokens on 2.1.304).
+  if (m.tools) args.push('--tools', m.tools.join(','));
+  if (m.systemPrompt) args.push('--system-prompt-file', path.join(agent.dir, m.systemPrompt));
+
   // Scope MCP per agent (§5). Without --strict-mcp-config, `claude -p` inherits
   // the operator's global MCP servers (Slack, Notion, …) — a context-budget leak
   // and a correctness hazard: an agent that sees slack_send_message tries to post

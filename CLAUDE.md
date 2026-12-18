@@ -20,6 +20,10 @@ by name in `src/`, the design is wrong.
   via `threads.json` (`thread_ts → session_id`). See architecture.md §6.
 - MCP tools must appear in `allowedTools` (`mcp__<server>` or full names) —
   in `-p` mode unlisted tools are silently denied, not errored.
+- `allowedTools` is permission, not loading: denied built-ins still sit in
+  context. Manifest `tools` (`--tools`) controls loading. Replacing the system
+  prompt (`--system-prompt-file`) still injects CLAUDE.md and the date
+  (verified 2.1.304).
 - Never post raw stderr to Slack. One-line summary in-channel, detail in
   `journalctl`.
 - Permission rules: `Write(path)` rules are accepted but never consulted —

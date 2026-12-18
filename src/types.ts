@@ -18,6 +18,18 @@ export interface AgentManifest {
   interactive: boolean;
   /** Includes MCP entries (mcp__<server> or full tool names) — unlisted tools are silently denied in -p mode. */
   allowedTools: string[];
+  /**
+   * Built-in tools to load, passed as `--tools`. Omit for the full default set.
+   * Unlike allowedTools (permission only), this keeps unused tool definitions
+   * out of the context window. MCP tools are scoped by .mcp.json, not this.
+   */
+  tools?: string[];
+  /**
+   * File (relative to the agent dir) that replaces Claude Code's coding-oriented
+   * default system prompt via `--system-prompt-file`. CLAUDE.md, the date, and
+   * cwd are still injected. Omit for coding agents to keep the default.
+   */
+  systemPrompt?: string;
   maxTurns: number;
   /**
    * Hard ceiling on API spend per run, passed to `claude -p --max-budget-usd`.

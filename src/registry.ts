@@ -12,6 +12,18 @@ function validate(manifest: AgentManifest, dir: string): string | null {
   if (!manifest.channel?.startsWith('C')) return `channel must be a Slack channel ID (C…)`;
   if (!['sonnet', 'haiku', 'opus'].includes(manifest.model)) return `bad model "${manifest.model}"`;
   if (!Array.isArray(manifest.allowedTools)) return `allowedTools must be an array`;
+  if (manifest.tools !== undefined) {
+    if (!Array.isArray(manifest.tools) || !manifest.tools.every((t) => typeof t === 'string'))
+      return `tools must be an array of strings`;
+    // A built-in allowlisted but not loaded is silently unavailable in -p mode.
+    const unloaded = manifest.allowedTools
+      .filter((r) => !r.startsWith('mcp__'))
+      .map((r) => r.split('(')[0])
+      .filter((name) => !manifest.tools!.includes(name));
+    if (unloaded.length) return `allowedTools names built-ins missing from tools: ${[...new Set(unloaded)].join(', ')}`;
+  }
+  if (manifest.systemPrompt !== undefined && !fs.existsSync(path.join(dir, manifest.systemPrompt)))
+    return `systemPrompt "${manifest.systemPrompt}" not found`;
   if (!Number.isInteger(manifest.maxTurns) || manifest.maxTurns < 1) return `maxTurns required`;
   if (manifest.maxBudgetUsd !== undefined && !(manifest.maxBudgetUsd > 0)) return `maxBudgetUsd must be > 0`;
   if (!Number.isInteger(manifest.timeoutSec) || manifest.timeoutSec < 1) return `timeoutSec required`;
