@@ -4,10 +4,15 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# Agents live under VARIUS_HOME (default: this repo); read it from .env if unset.
+if [[ -z "${VARIUS_HOME:-}" && -f "$root/.env" ]]; then
+  VARIUS_HOME="$(sed -n 's/^VARIUS_HOME=//p' "$root/.env" | tail -n1)"
+fi
+home="${VARIUS_HOME:-$root}"
 changed=0
 
-for manifest in "$root"/agents/*/agent.json; do
-  [[ "$manifest" == */_examples/* ]] && continue
+for manifest in "$home"/agents/*/agent.json; do
+  [[ "$(basename "$(dirname "$manifest")")" == _* ]] && continue  # same skip rule as the registry
   id="$(jq -r .id "$manifest")"
   cal="$(jq -r '.schedule.onCalendar // empty' "$manifest")"
   if [[ -z "$cal" ]]; then
@@ -24,8 +29,8 @@ done
 
 if [[ "$changed" == 1 ]]; then
   sudo systemctl daemon-reload
-  for manifest in "$root"/agents/*/agent.json; do
-    [[ "$manifest" == */_examples/* ]] && continue
+  for manifest in "$home"/agents/*/agent.json; do
+    [[ "$(basename "$(dirname "$manifest")")" == _* ]] && continue
     id="$(jq -r .id "$manifest")"
     [[ -n "$(jq -r '.schedule.onCalendar // empty' "$manifest")" ]] &&
       sudo systemctl enable --now "fleet-agent@$id.timer"

@@ -9,7 +9,7 @@ Root architecture reference for this repo. Read this before changing anything.
 A personal fleet of Claude Code agents on a single VPS. Each agent is a folder
 with its own instructions, MCP servers, and Slack channel. Some run on a
 schedule and push digests; some answer when you message their channel.
-There is also a "Brain", shared memoery which is used when needed.
+There is also a "Brain", shared memory which is used when needed.
 
 Single operator. Single box. No multi-tenancy.
 
@@ -95,56 +95,65 @@ you message #research             systemd timer (or `npm run agent -- news`)
 Same path, three differences: the prompt is read from the agent's `prompts/`
 file, the result is posted as a **new top-level message**, and the session is
 **always fresh** — never resumed. Durable knowledge crosses scheduled runs via
-`NOTES.md` (§7), not via an ever-growing session.
+`MEMORY.md` (§7), not via an ever-growing session.
 
 ---
 
 ## 4. Layout
 
+Two roots. The code repo is public and generic; `VARIUS_HOME` holds your
+agents and brain, and defaults to the code repo so a fresh clone just works.
+
 ```
-/srv/fleet/
+/srv/fleet/                 ← code repo (public)
 ├── architecture.md         ← this file
 ├── CLAUDE.md               ← two-liner pointing here; operational gotchas
-├── .env                    ← secrets, chmod 600, never committed
+├── .env                    ← secrets + VARIUS_HOME, chmod 600, never committed
 ├── runs.jsonl              ← append-only run log, gitignored
 ├── src/
-│   ├── runner.ts           spawn + parse + post + log
+│   ├── runner.ts           compose context + spawn + parse + post + log
 │   ├── bridge.ts           Slack Socket Mode listener
 │   ├── slack.ts            chat.postMessage wrapper
 │   ├── registry.ts         scan agents/, validate manifests, hold in memory
+│   ├── paths.ts            VARIUS_HOME → agents/ and brain/
 │   ├── cli.ts              npm run post / npm run agent entrypoints
 │   └── types.ts            AgentManifest, RunRecord
+├── defaults/
+│   └── SYSTEM.md           default frame, copied into new agents (§7)
+├── examples/               committed reference agents
 ├── deploy/
 │   ├── fleet-bridge.service
 │   ├── fleet-agent@.service    templated, takes agent id
 │   ├── fleet-agent@.timer      OnCalendar comes from per-instance drop-ins
 │   └── fleet-watchdog.*        restart the bridge if Socket Mode zombifies
-├── agents/                 ← gitignored except _examples/
-│   ├── _examples/          committed reference agents
-│   ├── news/
-│   ├── research/
-│   ├── guru/
-│   └── projx/
-├── brain/                  ← shared cross-agent memory, gitignored (§7)
-│   ├── BRAIN.md            index — one line per fact, always loaded
-│   └── facts/<slug>.md     one fact per file, loaded on demand
 ├── docs/
 │   └── SETUP.md            manual once-per-box steps (§12)
 └── scripts/
-    ├── new-agent.sh        scaffold a folder from _examples
+    ├── new-agent.sh        scaffold a folder from examples/ + defaults/
     ├── sync-units.sh       generate per-agent timer drop-ins from manifests
     └── rollup.sh           weekly cost/run summary from runs.jsonl
+
+$VARIUS_HOME/               ← your fleet (a separate private repo, ideally)
+├── agents/
+│   ├── news/
+│   ├── research/
+│   └── projx/
+└── brain/                  ← shared cross-agent memory (§7)
+    ├── BRAIN.md            index, one line per fact, always loaded
+    └── facts/<slug>.md     one fact per file, loaded on demand
 ```
+
+Keep `VARIUS_HOME` outside the code repo and put no `CLAUDE.md` at its root.
+Claude Code loads every `CLAUDE.md` above the cwd, so an agent folder inside
+the code repo also receives the repo's developer instructions on every run.
 
 Note there is no `store.ts`. That's deliberate — see §8.
 
 ### Gitignore rules that matter
 
 ```gitignore
-agents/*
-!agents/_examples/
-!agents/_examples/**
-brain/          # shared memory about the operator — never committed
+agents/         # your agents, when VARIUS_HOME is the repo itself
+brain/          # shared memory about the operator, never committed here
 runs.jsonl
 .env
 */repos/         # coding-agent checkouts — nested git, keep out
@@ -167,8 +176,9 @@ agents/news/
 ├── .mcp.json           MCP servers scoped to this agent (optional)
 ├── prompts/
 │   └── daily.md        the scheduled prompt (required if scheduled)
+├── SYSTEM.md           the frame (default copied from defaults/), see below
 ├── threads.json        thread_ts → session_id map, runner-owned (§8)
-└── NOTES.md            durable knowledge, if this agent needs any (§7)
+└── MEMORY.md           what this agent has learned, injected every run (§7)
 ```
 
 ### `agent.json`
@@ -212,7 +222,8 @@ per run on 2.1.304) and it pulls the voice toward terse engineering prose.
   Slack formatting, sourcing).
 
 Together they take fixed context from ~25k to ~4k tokens. Coding agents omit
-both and keep the defaults.
+both and keep the defaults. `scripts/new-agent.sh` sets both, copying
+`defaults/SYSTEM.md` into the folder.
 
 ### `CLAUDE.md`
 
@@ -275,7 +286,9 @@ flock -w "$LOCK_WAIT" "$AGENT_DIR/.lock" claude -p "$PROMPT" \
   --max-budget-usd "$MAX_BUDGET_USD" \
   --allowedTools $ALLOWED \
   --tools "$TOOLS" \               # only if the manifest sets tools
-  --system-prompt-file "$SYSTEM" \  # only if the manifest sets systemPrompt
+  --system-prompt-file "$CTX" \     # frame + brain + memory (systemPrompt set)
+  --append-system-prompt-file "$CTX" \  # brain + memory only (no systemPrompt)
+  --add-dir "$VARIUS_HOME/brain" \  # if a brain exists; plus a Read rule for it
   --resume "$SESSION_ID"     # interactive runs resuming a thread only
 ```
 
@@ -328,7 +341,25 @@ drop-in by hand.
 
 ## 7. Context strategy
 
-The goal is enough context to be useful, not enough to be expensive. Two rules.
+The goal is enough context to be useful, not enough to be expensive.
+
+### The five layers
+
+Every run is assembled from the same layers, with no per-agent code:
+
+| Layer | Source | Loaded |
+|---|---|---|
+| **Frame**: how to operate unattended | `SYSTEM.md` (manifest `systemPrompt`) | every run, replaces the coding prompt |
+| **Role**: who this agent is for the operator | the agent's `CLAUDE.md` | every run, by the CLI from cwd |
+| **Brain**: facts every agent shares | `brain/BRAIN.md` index | every run; fact files read on demand |
+| **Memory**: what this agent has learned | the agent's `MEMORY.md` | every run |
+| **Tools** | manifest `tools`, `allowedTools`, `.mcp.json` | per agent |
+
+The runner composes frame + brain index + memory into one system prompt file
+per run (appended to the default prompt when an agent has no frame), so no
+agent has to remember to go read its own memory. The registry warns when
+`MEMORY.md` passes 150 lines or `BRAIN.md` passes 60: both are a tax on every
+run. Two rules govern what goes in them.
 
 **Don't summarize transcripts.** A compressed conversation is still a record of
 *what was discussed*. What a future session needs is *what is true now*. Those
@@ -337,9 +368,9 @@ Threshold-triggered summarization also compounds: you end up summarizing
 summaries, each pass shedding specifics and keeping generalities, until the
 file reads plausible and says nothing.
 
-**Write at full fidelity, not in hindsight.** Where an agent needs durable
-knowledge, its `CLAUDE.md` ends with an explicit write step — append to
-`NOTES.md` before finishing. Extraction happens while the agent still has the
+**Write at full fidelity, not in hindsight.** The frame ends with an explicit
+write step: before finishing, rewrite `MEMORY.md` in place with what is true
+now. Extraction happens while the agent still has the
 detail, so sessions can be thrown away freely.
 
 Claude Code already auto-compacts within a long session, so in-session length
@@ -356,15 +387,15 @@ is largely handled. The gap this addresses is *cross-session* knowledge.
 
 ### When to revisit
 
-When a `NOTES.md` becomes annoying to read, prune it by hand. At four agents
+When a `MEMORY.md` becomes annoying to read, prune it by hand. At four agents
 and one operator, five minutes a week of manual pruning beats debugging a
 summarizer — and it teaches you which notes you actually reference. Automate
 only once you know that.
 
 ### The shared brain (cross-agent memory)
 
-Everything above is *per-agent* memory: guru's `PROGRESS.md`, news's
-`NOTES.md`, health's `PLAN.md` — each scoped to one folder, invisible to the
+Everything above is *per-agent* memory: each agent's `MEMORY.md`, plus
+role-specific files like a tutor's `PROGRESS.md`, each scoped to one folder, invisible to the
 others. That leaves a gap. Health knows the sleep data, journal knows the
 to-dos and mood, guru knows what's being learned, and none can see each other.
 The fleet reads as several disconnected bots rather than one assistant that
@@ -381,8 +412,8 @@ Per-agent memory is unchanged; the brain sits alongside it.
     └── <slug>.md         one fact per file, loaded on demand
 ```
 
-**Two-tier read.** Every brain-enabled run loads `BRAIN.md` — a compact index,
-one line per fact. A fact file is opened only when its index line is relevant to
+**Two-tier read.** The runner injects `BRAIN.md` into every run when
+`$VARIUS_HOME/brain/` exists: a compact index, one line per fact. A fact file is opened only when its index line is relevant to
 the run. Shared context without paying to load all of it every time. This is
 the whole retrieval strategy: keep the always-loaded tier small, fetch the rest
 by relevance. If `BRAIN.md` ever grows past a screen, that is the signal to
@@ -425,9 +456,9 @@ fact fits none, it probably isn't a brain fact.
 | A physiological baseline | **brain** | one agent flags off-days, another correlates it |
 | A writing/output preference | **brain** | every prose-writing agent applies it |
 | A tutor's chapter progress | **private** (`PROGRESS.md`) | only that agent acts on it |
-| A digest's "recently covered" list | **private** (`NOTES.md`) | only that agent acts on it |
+| A digest's "recently covered" list | **private** (`MEMORY.md`) | only that agent acts on it |
 
-**Prune policy.** Manual, same as `NOTES.md`. When `BRAIN.md` gets annoying to
+**Prune policy.** Manual, same as `MEMORY.md`. When `BRAIN.md` gets annoying to
 read, prune by hand — that is also how you learn which facts get referenced. A
 fact whose `updated` is months stale and that nothing reads is a prune
 candidate. No auto-consolidation, no TTL, no summarizer.
@@ -449,7 +480,7 @@ Deliberately minimal.
 after; runner-owned and covered by the same `flock` as everything else in the
 folder. Scheduled runs never read it; they write one entry per posted message
 so replies to a digest resume it (§6). Prune stale threads whenever you prune
-`NOTES.md`.
+`MEMORY.md`.
 
 **Run log** — one JSON object appended to `runs.jsonl` per invocation:
 
@@ -520,7 +551,7 @@ This box holds a GitHub credential and a Claude OAuth token. Treat it like it.
 - **No `--dangerously-skip-permissions`.** Ever. Not "temporarily."
 - `allowedTools` is per-agent and minimal:
   - news / research / guru → `Read`, `Write`, `Edit`, `WebSearch`, `WebFetch`
-    (`Edit` is required for any agent whose `NOTES.md` gets overwritten after
+    (`Edit` is required for any agent whose `MEMORY.md` gets overwritten after
     the first run — `Write` alone only covers creating the file)
   - coding agent → adds `Edit`, `Bash`, scoped via permission syntax, and only
     inside its own `repos/`
