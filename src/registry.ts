@@ -1,8 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { AGENTS_DIR, BRAIN_INDEX, BRAIN_INDEX_MAX_LINES, MEMORY_FILE, MEMORY_MAX_LINES } from './paths';
 import { Agent, AgentManifest } from './types';
-
-const AGENTS_ROOT = path.resolve(__dirname, '..', 'agents');
 const ID_RE = /^[a-z][a-z0-9-]*$/;
 
 function validate(manifest: AgentManifest, dir: string): string | null {
@@ -33,11 +32,23 @@ function validate(manifest: AgentManifest, dir: string): string | null {
   return null;
 }
 
+function lineCount(file: string): number {
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trimEnd().split('\n').length : 0;
+}
+
+// Memory and the brain index load into every run, so growth is a per-run tax.
+// Warn rather than reject: an oversized file still works, it just costs more.
+function warnOversized(agent: Agent): void {
+  const lines = lineCount(path.join(agent.dir, MEMORY_FILE));
+  if (lines > MEMORY_MAX_LINES)
+    console.error(`registry: warning: ${agent.manifest.id}/${MEMORY_FILE} is ${lines} lines (> ${MEMORY_MAX_LINES}); prune it`);
+}
+
 export class Registry {
   private byIdMap = new Map<string, Agent>();
   private byChannelMap = new Map<string, Agent>();
 
-  constructor(private root = AGENTS_ROOT) {
+  constructor(private root = AGENTS_DIR) {
     this.reload();
   }
 
@@ -63,9 +74,13 @@ export class Registry {
         continue;
       }
       const agent: Agent = { manifest, dir };
+      warnOversized(agent);
       this.byIdMap.set(manifest.id, agent);
       this.byChannelMap.set(manifest.channel, agent);
     }
+    const brainLines = lineCount(BRAIN_INDEX);
+    if (brainLines > BRAIN_INDEX_MAX_LINES)
+      console.error(`registry: warning: BRAIN.md is ${brainLines} lines (> ${BRAIN_INDEX_MAX_LINES}); prune or split it`);
     console.error(`registry: ${this.byIdMap.size} agent(s) loaded`);
   }
 
